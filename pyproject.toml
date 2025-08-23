@@ -1,0 +1,12 @@
+[project]
+name = "student-card"
+version = "0.1.0"
+description = "This script will allow you to scan student cards and let them be send to an API endpoint in a costum json body."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "asyncio>=4.0.0",
+    "evdev>=1.9.2",
+    "python-dotenv>=1.1.1",
+    "requests>=2.32.5",
+]
