@@ -2,14 +2,12 @@ import os
 import re
 import json
 import time
-import argparse
 import requests
 import threading
 import tkinter as tk
 from evdev import categorize, ecodes
 from dotenv import load_dotenv
 
-from utils.hash import hash_value
 from utils.device_grabber import find_and_grab_device
 from utils.ku_leuven_api import fetch_kuleuven_profile
 from utils.status_overlay import StatusBox
@@ -23,8 +21,6 @@ CLIENT_ID = os.getenv("CLIENT_ID_SCANNER")
 CLIENT_SECRET = os.getenv("CLIENT_SECRET_SCANNER")
 TOKEN_URL = os.getenv("TOKEN_URL")
 API_ENDPOINT = os.getenv("API_ENDPOINT")
-PEOPLE_API_URL = os.getenv("PEOPLE_API_URL", "http://localhost:8000/api/people/")
-ATTENDANCE_API_URL = os.getenv("ATTENDANCE_API_URL", "http://localhost:8000/api/attendance/")
 
 KEY_MAP_PATH = os.getenv("KEY_MAP_PATH", "key_map.json")
 with open(KEY_MAP_PATH, "r", encoding="utf-8") as f:
@@ -44,43 +40,16 @@ def get_access_token():
         print(f"[ERROR] Token fetch failed: {e}")
         return None
 
-
-def get_meeting_id():
-    try:
-        response = requests.get("http://localhost:8000/api/meetings/current/")
-        response.raise_for_status()
-        return response.json().get("id")
-    except Exception as e:
-        print(f"[ERROR] Meeting fetch failed: {e}")
-        return None
-
-
-def get_person_id(first_name, last_name):
-    try:
-        response = requests.get(
-            PEOPLE_API_URL,
-            params={"firstname": first_name, "lastname": last_name},
-        )
-        response.raise_for_status()
-        data = response.json()
-        if data:
-            return data[0].get("id")
-        return None
-    except Exception as e:
-        print(f"[ERROR] Person fetch failed: {e}")
-        return None
-
-
-def create_person_call(first_name, last_name, r_number, r_number_hash, card_hash):
+def create_attendance_call(firstName: str, lastName: str, kuleuvenId: str, cardId: str, meetingId: int, meetingUrl: str):
     payload = {
-        "firstname": first_name,
-        "lastname": last_name,
-        "r_number": r_number,
-        "r_number_hash": r_number_hash,
-        "card_hash": card_hash,
+        "firstName": firstName,
+        "lastName": lastName,
+        "kuleuvenId": kuleuvenId,
+        "cardId": cardId,
+        "meetingId": meetingId
     }
     try:
-        resp = requests.post(PEOPLE_API_URL, json=payload, headers={"Content-Type": "application/json"})
+        resp = requests.post(meetingUrl, json=payload, headers={"Content-Type": "application/json"})
         if resp.status_code == 200:
             return True
         else:
@@ -91,21 +60,7 @@ def create_person_call(first_name, last_name, r_number, r_number_hash, card_hash
         return False
 
 
-def create_attendance_call(person_id, meeting_id):
-    payload = {"person": person_id, "meeting": meeting_id}
-    try:
-        resp = requests.post(ATTENDANCE_API_URL, json=payload, headers={"Content-Type": "application/json"})
-        if resp.status_code == 200:
-            return True
-        else:
-            print(f"[ERROR] API error {resp.status_code}")
-            return False
-    except Exception as e:
-        print(f"[ERROR] Request failed: {e}")
-        return False
-
-
-def scanner_loop(status: StatusBox, mode: int):
+def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str):
     """
     Background scanner loop. Thread-safe updates to StatusBox.
     """
@@ -113,15 +68,6 @@ def scanner_loop(status: StatusBox, mode: int):
     if not token:
         status.update_status("❌ Failed to get token", bg="red")
         return
-
-    meeting_id = None
-    if mode == 1:
-        meeting_id = get_meeting_id()
-        if not meeting_id:
-            status.update_status("❌ No active meeting", bg="red")
-            return
-        else:
-            status.update_status(f"✅ Meeting ID: {meeting_id}", bg="green")
 
     while True:
         scanner = find_and_grab_device(status_box=status)
@@ -145,39 +91,32 @@ def scanner_loop(status: StatusBox, mode: int):
                         status.get_root().quit()
                         return
 
-                    formatted = f"{buffer[:14]};{buffer[14:]}"
-                    card_hash = hash_value(formatted)
+                    cardId = f"{buffer[:14]};{buffer[14:]}"
                     status.update_status("Scanned, fetching data...", bg="blue")
 
-                    match = PATTERN.search(formatted)
+                    match = PATTERN.search(cardId)
                     if not match:
                         status.update_status("Invalid scan", bg="orange")
                         buffer = ""
                         continue
 
-                    serial, card_id = match.group(1).split(";")
-                    profile = fetch_kuleuven_profile(token, serial, card_id, API_ENDPOINT)
+                    serial, usercardId = match.group(1).split(";")
+                    profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
 
                     if not profile:
                         status.update_status("❌ API error", bg="red")
                         buffer = ""
                         continue
 
-                    first = profile.get("firstName", "").strip()
-                    last = profile.get("lastName", "").strip()
-                    r_number = profile.get("userName", "").strip()
-                    r_number_hash = hash_value(r_number)
-
-                    if mode == 1:
-                        user_id = get_person_id(first, last)
-                        if not user_id:
-                            create_person_call(first, last, r_number, r_number_hash, card_hash)
-                            user_id = get_person_id(first, last)
-                        create_attendance_call(user_id, meeting_id)
-
-                    if mode == 0:
-                        create_person_call(first, last, r_number, r_number_hash, card_hash)
-
+                    firstName = profile.get("firstName", "").strip()
+                    lastName = profile.get("lastName", "").strip()
+                    kuleuvenId = profile.get("userName", "").strip()
+                    
+                    attendanceStatus: bool = create_attendance_call(firstName=firstName, lastName=lastName, kuleuvenId=kuleuvenId ,cardId=cardId, meetingId=meetingId, meetingUrl=meetingUrl)
+                    if attendanceStatus:
+                        status.update_status("Attendance succesfully created", bg="green")
+                    else:
+                        status.update_status("They creation of the attendance failed", bg="red")
                     buffer = ""
 
                 elif keycode in KEY_MAP:
@@ -190,15 +129,14 @@ def scanner_loop(status: StatusBox, mode: int):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RFID Scanner script")
-    parser.add_argument("--mode", type=int, choices=[0, 1], required=True,
-                        help="0 = user creation/update only, 1 = user creation + attendance")
-    args = parser.parse_args()
+    meetingId = int(input("Give the meeting id: "))
+    meetingUrl = f'http://localhost:5173/{meetingId}'
 
     # Create Tk root in main thread
     root = tk.Tk()
     root.geometry("350x120+1500+900")
     root.wm_attributes("-topmost", True)
+
     root.overrideredirect(True)
 
     # Initialize StatusBox with thread-safe updates
@@ -206,7 +144,7 @@ def main():
     status.update_status("🔄 Waiting for scanner...", bg="black")
 
     # Start scanner loop in background thread
-    threading.Thread(target=scanner_loop, args=(status, args.mode), daemon=True).start()
+    threading.Thread(target=scanner_loop, args=(status, meetingId, meetingUrl), daemon=True).start()
 
     # Start Tk main loop
     root.mainloop()
