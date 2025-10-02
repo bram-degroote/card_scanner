@@ -44,8 +44,6 @@ def get_access_token():
 def createDB(location: str='scan.db'):
     connector = sqlite3.connect(location)
 
-    print('Database was opened successfully')
-
     connector.execute('''CREATE TABLE IF NOT EXISTS PEOPLE
             (ID INTEGER PRIMARY KEY AUTOINCREMENT,
             FIRSTNAME TEXT NOT NULL,
@@ -53,13 +51,34 @@ def createDB(location: str='scan.db'):
             RNUMBER CHAR(50),
             CARDNUMBER TEXT);''')
 
-    print("Table created successfully")
-
     connector.close()
 
+def getInfo(cardScan: str, path:str, token: str) -> dict[str, str]:
+    """
+    Gets the correct information connected to the card scan frop the KU Leuven API and saves this in a local sqlite3 as cache or gets this information directly from this DB as cache
+    """
+    connector = sqlite3.connect(path)
+    cursor = connector.cursor()
+    cursor.execute("SELECT firstname, lastname, rnumber FROM PEOPLE WHERE cardnumber = ?", (cardScan,) )
+    personInDb = cursor.fetchone()
+    if personInDb is None or personInDb == []:
+        serial, usercardId = cardScan.group(1).split(";")
+        profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
+        firstName: str = profile.get("firstName", "").strip()
+        lastName: str = profile.get("lastName", "").strip()
+        kuleuvenId: str = profile.get("userName", "").strip()
+        cursor.execute('INSERT INTO PEOPLE (FIRSTNAME, LASTNAME, RNUMBER, CARDNUMBER) values(?, ?, ?, ?);', (firstName, lastName, kuleuvenId, cardScan,))
+        connector.commit()
+        connector.close()
+    else:
+        firstName: str = personInDb[0]
+        lastName: str = personInDb[1]
+        kuleuvenId: str = personInDb[2]
+    
+    connector.close()
+    return {'firstname': firstName, 'lastname': lastName, 'rnummer': kuleuvenId, 'card': cardScan}
 
-
-def create_attendance_call(firstName: str, lastName: str, kuleuvenId: str, cardId: str, meetingId: int, meetingUrl: str):
+def create_attendance_call(firstName: str, lastName: str, kuleuvenId: str, cardId: str, meetingId: int, meetingUrl: str) -> bool:
     payload = {
         "firstName": firstName,
         "lastName": lastName,
@@ -118,36 +137,8 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str, path:str):
                         status.update_status("Invalid scan", bg="orange")
                         buffer = ""
                         continue
-
-                    connector = sqlite3.connect(path)
-                    cursor = connector.cursor()
-                    cursor.execute("SELECT firstname, lastname, rnumber FROM PEOPLE WHERE cardnumber = ?", (cardId,) )
-                    person = cursor.fetchone()
-                    print(person)
-                    if person is None or person == []:
-                        serial, usercardId = match.group(1).split(";")
-                        profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
-
-                        if not profile:
-                            status.update_status("❌ API error", bg="red")
-                            buffer = ""
-                            continue
-
-                        firstName = profile.get("firstName", "").strip()
-                        lastName = profile.get("lastName", "").strip()
-                        kuleuvenId = profile.get("userName", "").strip()
-                        print(firstName, lastName, kuleuvenId, cardId)
-                        cursor.execute('INSERT INTO PEOPLE (FIRSTNAME, LASTNAME, RNUMBER, CARDNUMBER) values(?, ?, ?, ?);', (firstName, lastName, kuleuvenId, cardId,))
-                        connector.commit()
-                    else:
-                        print(person)
-                        firstName = person[0]
-                        lastName = person[1]
-                        kuleuvenId = person[2]
-                    
-                    connector.close()
-
-                    attendanceStatus: bool = create_attendance_call(firstName=firstName, lastName=lastName, kuleuvenId=kuleuvenId ,cardId=cardId, meetingId=meetingId, meetingUrl=meetingUrl)
+                    firstname, lastname, rnummer, card = getInfo(cardId, path, token)
+                    attendanceStatus: bool = create_attendance_call(firstName=firstname, lastName=lastname, kuleuvenId=rnummer ,cardId=card, meetingId=meetingId, meetingUrl=meetingUrl)
                     if attendanceStatus:
                         status.update_status("Attendance succesfully created", bg="green")
                     else:
