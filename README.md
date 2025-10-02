@@ -49,3 +49,6 @@ If this is all in order. Then you can run
 ```bash
 .venv/bin/python main.py
 ```
+
+## Acknowledgement
+This project was created with great support of the Wina Webteam [Wina](https://www.wina.be). Also it uses many things from the repo of VSDaan [Stukaartlezer](https://github.com/vsdaan/stukaartlezer).
