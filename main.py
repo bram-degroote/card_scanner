@@ -3,6 +3,7 @@ import re
 import json
 import time
 import requests
+import sqlite3
 import threading
 import tkinter as tk
 from evdev import categorize, ecodes
@@ -39,6 +40,24 @@ def get_access_token():
     except Exception as e:
         print(f"[ERROR] Token fetch failed: {e}")
         return None
+    
+def createDB(location: str='scan.db'):
+    connector = sqlite3.connect(location)
+
+    print('Database was opened successfully')
+
+    connector.execute('''CREATE TABLE IF NOT EXISTS PEOPLE
+            (ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            FIRSTNAME TEXT NOT NULL,
+            LASTNAME TEXT NOT NULL,
+            RNUMBER CHAR(50),
+            CARDNUMBER TEXT);''')
+
+    print("Table created successfully")
+
+    connector.close()
+
+
 
 def create_attendance_call(firstName: str, lastName: str, kuleuvenId: str, cardId: str, meetingId: int, meetingUrl: str):
     payload = {
@@ -60,7 +79,7 @@ def create_attendance_call(firstName: str, lastName: str, kuleuvenId: str, cardI
         return False
 
 
-def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str):
+def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str, path:str):
     """
     Background scanner loop. Thread-safe updates to StatusBox.
     """
@@ -100,23 +119,39 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str):
                         buffer = ""
                         continue
 
-                    serial, usercardId = match.group(1).split(";")
-                    profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
+                    connector = sqlite3.connect(path)
+                    cursor = connector.cursor()
+                    cursor.execute("SELECT firstname, lastname, rnumber FROM PEOPLE WHERE cardnumber = ?", (cardId,) )
+                    person = cursor.fetchone()
+                    print(person)
+                    if person is None or person == []:
+                        serial, usercardId = match.group(1).split(";")
+                        profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
 
-                    if not profile:
-                        status.update_status("❌ API error", bg="red")
-                        buffer = ""
-                        continue
+                        if not profile:
+                            status.update_status("❌ API error", bg="red")
+                            buffer = ""
+                            continue
 
-                    firstName = profile.get("firstName", "").strip()
-                    lastName = profile.get("lastName", "").strip()
-                    kuleuvenId = profile.get("userName", "").strip()
+                        firstName = profile.get("firstName", "").strip()
+                        lastName = profile.get("lastName", "").strip()
+                        kuleuvenId = profile.get("userName", "").strip()
+                        print(firstName, lastName, kuleuvenId, cardId)
+                        cursor.execute('INSERT INTO PEOPLE (FIRSTNAME, LASTNAME, RNUMBER, CARDNUMBER) values(?, ?, ?, ?);', (firstName, lastName, kuleuvenId, cardId,))
+                        connector.commit()
+                    else:
+                        print(person)
+                        firstName = person[0]
+                        lastName = person[1]
+                        kuleuvenId = person[2]
                     
+                    connector.close()
+
                     attendanceStatus: bool = create_attendance_call(firstName=firstName, lastName=lastName, kuleuvenId=kuleuvenId ,cardId=cardId, meetingId=meetingId, meetingUrl=meetingUrl)
                     if attendanceStatus:
                         status.update_status("Attendance succesfully created", bg="green")
                     else:
-                        status.update_status("They creation of the attendance failed", bg="red")
+                        status.update_status("The creation of the attendance failed", bg="red")
                     buffer = ""
 
                 elif keycode in KEY_MAP:
@@ -129,9 +164,10 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str):
 
 
 def main():
+    createDB()
     meetingId = int(input("Give the meeting id: "))
     meetingUrl = f'http://localhost:5173/{meetingId}'
-
+    path = 'scan.db'
     # Create Tk root in main thread
     root = tk.Tk()
     root.geometry("350x120+1500+900")
@@ -144,7 +180,7 @@ def main():
     status.update_status("🔄 Waiting for scanner...", bg="black")
 
     # Start scanner loop in background thread
-    threading.Thread(target=scanner_loop, args=(status, meetingId, meetingUrl), daemon=True).start()
+    threading.Thread(target=scanner_loop, args=(status, meetingId, meetingUrl, path), daemon=True).start()
 
     # Start Tk main loop
     root.mainloop()
