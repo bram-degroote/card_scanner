@@ -27,7 +27,14 @@ KEY_MAP_PATH = os.getenv("KEY_MAP_PATH", "key_map.json")
 with open(KEY_MAP_PATH, "r", encoding="utf-8") as f:
     KEY_MAP = json.load(f)
 
-
+def check_ping():
+    response = os.system("ping -c 1 8.8.8.8")
+    # and then check the response...
+    if response == 0:
+        return True
+    else:
+        return False
+    
 def get_access_token():
     try:
         response = requests.post(
@@ -62,7 +69,7 @@ def getInfo(cardScan: str, path:str, token: str) -> dict[str, str]:
     cursor.execute("SELECT firstname, lastname, rnumber FROM PEOPLE WHERE cardnumber = ?", (cardScan,) )
     personInDb = cursor.fetchone()
     if personInDb is None or personInDb == []:
-        serial, usercardId = cardScan.group(1).split(";")
+        serial, usercardId = cardScan.split(";")
         profile = fetch_kuleuven_profile(token, serial, usercardId, API_ENDPOINT)
         firstName: str = profile.get("firstName", "").strip()
         lastName: str = profile.get("lastName", "").strip()
@@ -102,10 +109,10 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str, path:str):
     """
     Background scanner loop. Thread-safe updates to StatusBox.
     """
-    token = get_access_token()
-    if not token:
-        status.update_status("❌ Failed to get token", bg="red")
-        return
+    if check_ping():
+        token = get_access_token()
+    else:
+        token = "PiemelPiemel"
 
     while True:
         scanner = find_and_grab_device(status_box=status)
