@@ -52,3 +52,6 @@ If this is all in order. Then you can run
 
 ## Acknowledgement
 This project was created with great support of the Wina Webteam [Wina](https://www.wina.be). Also it uses many things from the repo of VSDaan [Stukaartlezer](https://github.com/vsdaan/stukaartlezer).
+
+## Disclaimer
+Dit programma is niet goedgekeurd noch ontwikkeld door KULeuven of ICTS, gebruik op eigen verantwoordelijkheid. Support kan via github of per mail.
