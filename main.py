@@ -144,7 +144,11 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str, path:str):
                         status.update_status("Invalid scan", bg="orange")
                         buffer = ""
                         continue
-                    firstname, lastname, rnummer, card = getInfo(cardId, path, token)
+                    personInfo = getInfo(cardId, path, token)
+                    firstname = personInfo.get('firstname')
+                    lastname = personInfo.get('lastname')
+                    rnummer = personInfo.get('rnummer')
+                    card = personInfo.get('card')
                     attendanceStatus: bool = create_attendance_call(firstName=firstname, lastName=lastname, kuleuvenId=rnummer ,cardId=card, meetingId=meetingId, meetingUrl=meetingUrl)
                     if attendanceStatus:
                         status.update_status("Attendance succesfully created", bg="green")
@@ -164,7 +168,7 @@ def scanner_loop(status: StatusBox, meetingId: int, meetingUrl: str, path:str):
 def main():
     createDB()
     meetingId = int(input("Give the meeting id: "))
-    meetingUrl = f'http://localhost:5173/{meetingId}'
+    meetingUrl = f'http://localhost:5173/{meetingId}/attendance'
     path = 'scan.db'
     # Create Tk root in main thread
     root = tk.Tk()
